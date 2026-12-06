@@ -3,84 +3,60 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Call P2P</title>
-<script src="/socket.io/socket.io.js"></script>
+<title>Spoof Call</title>
 <style>
 body{margin:0;font-family:system-ui,sans-serif;background:#0a0a0a;color:#f0f0f0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box}
 .card{width:100%;max-width:360px;background:#161616;border-radius:24px;padding:24px;box-sizing:border-box}
-h1{font-size:20px;margin:0 0 20px}
+h1{font-size:20px;margin:0 0 20px;color:#ef4444}
+label{font-size:12px;color:#888;margin-bottom:4px;display:block}
 input,button{width:100%;padding:16px;font-size:16px;border-radius:12px;box-sizing:border-box;margin-bottom:12px;border:none}
 input{background:#0f0f0f;color:#fff;border:1px solid #2a2a2a}
-button{background:#22c55e;color:#052e16;font-weight:600;cursor:pointer}
+button{background:#ef4444;color:#fff;font-weight:600;cursor:pointer}
 button:disabled{background:#333;color:#777}
-.hangup{background:#ef4444;color:#450a0a}
 #status{text-align:center;color:#888;font-size:14px;min-height:20px}
 </style>
 </head>
 <body>
 <div class="card">
-<h1>Appel P2P</h1>
-<input id="room" placeholder="Code de la room" inputmode="text">
-<button id="join">Rejoindre</button>
-<button id="hangup" class="hangup" style="display:none">Raccrocher</button>
+<h1>Appel Masqué</h1>
+<label>Numéro à appeler (la cible)</label>
+<input id="target" type="tel" placeholder="+33612345678" inputmode="tel">
+<label>Numéro à afficher (le spoof)</label>
+<input id="spoof" type="tel" placeholder="+33123456789" inputmode="tel">
+<button id="callBtn">Lancer l'appel</button>
 <div id="status">Prêt</div>
-<audio id="remote" autoplay></audio>
 </div>
 <script>
-const socket = io();
-let pc, localStream;
-const $ = id => document.getElementById(id);
-const setStatus = s => $('status').textContent = s;
+document.getElementById('callBtn').onclick = async () => {
+  const btn = document.getElementById('callBtn');
+  const status = document.getElementById('status');
+  const target = document.getElementById('target').value.trim();
+  const spoof = document.getElementById('spoof').value.trim();
 
-$('join').onclick = async () => {
-  const roomId = $('room').value.trim();
-  if (!roomId) return setStatus('Code requis');
+  if (!target || !spoof) return status.textContent = 'Remplis les deux champs';
+
+  btn.disabled = true;
+  status.textContent = 'Connexion à l\'API...';
+
   try {
-    localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  } catch { return setStatus('Micro refusé'); }
-
-  pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-  localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
-  pc.ontrack = e => { $('remote').srcObject = e.streams[0]; };
-  pc.onicecandidate = e => { if (e.candidate) socket.emit('signal', { roomId, data: { candidate: e.candidate } }); };
-
-  socket.emit('join', roomId);
-  $('join').disabled = true;
-  $('hangup').style.display = 'block';
-  setStatus('En attente...');
-};
-
-socket.on('ready', async () => {
-  const offer = await pc.createOffer();
-  await pc.setLocalDescription(offer);
-  socket.emit('signal', { roomId: $('room').value, data: { offer } });
-  setStatus('Connexion...');
-});
-
-socket.on('signal', async ({ data }) => {
-  if (data.offer) {
-    await pc.setRemoteDescription(data.offer);
-    const answer = await pc.createAnswer();
-    await pc.setLocalDescription(answer);
-    socket.emit('signal', { roomId: $('room').value, data: { answer } });
-  } else if (data.answer) {
-    await pc.setRemoteDescription(data.answer);
-    setStatus('En appel');
-  } else if (data.candidate) {
-    await pc.addIceCandidate(data.candidate);
+    const res = await fetch('/api/call', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target, spoof })
+    });
+    const data = await res.json();
+    
+    if (data.success) {
+      status.textContent = 'Appel en cours (SID: ' + data.sid.slice(0,8) + '...)';
+    } else {
+      status.textContent = 'Erreur: ' + data.error;
+    }
+  } catch (err) {
+    status.textContent = 'Erreur réseau';
   }
-});
-
-socket.on('peer-left', () => { setStatus('Pair parti'); hangup(); });
-socket.on('full', () => { setStatus('Room pleine'); hangup(); });
-
-function hangup() {
-  if (pc) pc.close();
-  if (localStream) localStream.getTracks().forEach(t => t.stop());
-  $('join').disabled = false;
-  $('hangup').style.display = 'none';
-}
-$('hangup').onclick = () => { hangup(); setStatus('Terminé'); };
+  
+  btn.disabled = false;
+};
 </script>
 </body>
 </html>
