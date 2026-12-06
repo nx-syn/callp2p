@@ -1,40 +1,35 @@
 const express = require('express');
-const http = require('http');
-const path = require('path');
-const { Server } = require('socket.io');
+const twilio = require('twilio');
 
 const app = express();
-const server = http.createServer(app);
-const io = new Server(server);
-
+app.use(express.json());
 app.use(express.static(__dirname));
 
-const rooms = new Map();
+const accountSid = process.env.TWILIO_ACCOUNT_SID;
+const authToken = process.env.TWILIO_AUTH_TOKEN;
+const twilioNumber = process.env.TWILIO_NUMBER; 
 
-io.on('connection', (socket) => {
-  socket.on('join', (roomId) => {
-    if (!rooms.has(roomId)) rooms.set(roomId, new Set());
-    const room = rooms.get(roomId);
-    if (room.size >= 2) return socket.emit('full');
-    room.add(socket.id);
-    socket.join(roomId);
-    socket.roomId = roomId;
-    if (room.size === 2) io.to(roomId).emit('ready');
-    else socket.emit('waiting');
-  });
+const client = twilio(accountSid, authToken);
 
-  socket.on('signal', ({ roomId, data }) => {
-    socket.to(roomId).emit('signal', { data });
-  });
+app.post('/api/call', async (req, res) => {
+  const { target, spoof } = req.body;
 
-  socket.on('disconnect', () => {
-    const room = rooms.get(socket.roomId);
-    if (!room) return;
-    room.delete(socket.id);
-    socket.to(socket.roomId).emit('peer-left');
-    if (room.size === 0) rooms.delete(socket.roomId);
-  });
+  if (!target || !spoof) {
+    return res.status(400).json({ error: 'Numéros manquants' });
+  }
+
+  try {
+    const call = await client.calls.create({
+      to: target,
+      from: twilioNumber,
+      callerId: spoof, 
+      url: 'http://demo.twilio.com/docs/voice.xml' 
+    });
+    res.json({ success: true, sid: call.sid });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
 });
 
 const port = process.env.PORT || 3000;
-server.listen(port, () => console.log('up on ' + port));
+app.listen(port, () => console.log('up on ' + port));
